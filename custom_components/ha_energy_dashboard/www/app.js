@@ -1336,29 +1336,34 @@ class EnergyDashboard {
     // Bei Balken unter 1 h im 15-min-Raster als kW (= kWh/h).
     const fc = this.currentPeriod === 'today' ? this.chartForecast : null;
     const fcKw = isKw || !!(fine && fine.minutes < 60);
-    const fcData = fc ? (fcKw ? fc.kw : fc.kwh) : [];
+    // Feine Balken unter 1 h liegen auf der Mitte ihres Rasters (fineSeries), die Prognose
+    // auf dem Beginn der Viertelstunde: um ein halbes Raster schieben, damit beide auf
+    // denselben Zeitpunkt fallen (gemeinsamer Tooltip, alignDatasets).
+    const fcShift = fine && fine.minutes < 60 ? fine.minutes * 30000 : 0;
+    const fcData = fc ? (fcKw ? fc.kw : fc.kwh).map(p => ({ x: p.x + fcShift, y: p.y })) : [];
     const fcBand = fc ? (fcKw ? fc.kwBand : fc.kwhBand) : null;
     const periodEnd = fc ? new Date(fc.dayEnd) : periodEnd0;
     const forecastDatasets = fcData.length ? [
       ...(fcBand ? [
-        { type: 'line', label: 'Prognose p10', data: fcBand.map(b => ({ x: b.x, y: b.lo })),
-          borderWidth: 0, pointRadius: 0, fill: false, stack: 'fc-lo', order: 0 },
-        { type: 'line', label: this.t('Prognose p10–p90'), data: fcBand.map(b => ({ x: b.x, y: b.hi })),
+        { type: 'line', label: 'Prognose p10', data: fcBand.map(b => ({ x: b.x + fcShift, y: b.lo })),
+          borderWidth: 0, pointRadius: 0, fill: false, spanGaps: true, stack: 'fc-lo', order: 0 },
+        { type: 'line', label: this.t('Prognose p10–p90'), data: fcBand.map(b => ({ x: b.x + fcShift, y: b.hi })),
           borderWidth: 0, pointRadius: 0, fill: '-1', backgroundColor: 'rgba(227, 179, 65, 0.15)',
-          stack: 'fc-hi', order: 0 },
+          spanGaps: true, stack: 'fc-hi', order: 0 },
       ] : []),
       { type: 'line', label: `${this.t('PV-Prognose')} (${fcKw && !isKw ? 'kWh/h' : unitLabel})`, data: fcData,
         _unit: fcKw && !isKw ? 'kWh/h' : undefined,
         borderColor: '#e3b341', backgroundColor: '#e3b341', borderWidth: 2, borderDash: [6, 4],
-        pointRadius: 0, tension: 0.3, fill: false, stack: 'forecast', order: 0 },
+        pointRadius: 0, tension: 0.3, fill: false, spanGaps: true, stack: 'forecast', order: 0 },
     ] : [];
 
-    // Highlight bars exceeding reference in kW mode
+    // Highlight bars exceeding reference in kW mode (je Balken aus dem Wert, nicht über den
+    // Index – alignDatasets ergänzt Zeitpunkte ohne Wert)
     const consBg = isKw
-      ? consumption.map(d => d.y > refKw ? 'rgba(248, 81, 73, 1)' : 'rgba(248, 81, 73, 0.7)')
+      ? (ctx) => (ctx.raw?.y > refKw ? 'rgba(248, 81, 73, 1)' : 'rgba(248, 81, 73, 0.7)')
       : 'rgba(248, 81, 73, 0.55)';
     const consBorder = isKw
-      ? consumption.map(d => d.y > refKw ? '#ff3b30' : '#f85149')
+      ? (ctx) => (ctx.raw?.y > refKw ? '#ff3b30' : '#f85149')
       : '#f85149';
 
     const config = {
@@ -1442,7 +1447,7 @@ class EnergyDashboard {
             borderWidth: 1,
             padding: 12,
             cornerRadius: 8,
-            filter: (item) => item.dataset.label !== 'Prognose p10',
+            filter: (item) => item.dataset.label !== 'Prognose p10' && item.parsed.y != null,
             callbacks: {
               label: (ctx) => {
                 const v = (ctx.parsed.y ?? 0).toFixed(2);
@@ -1505,6 +1510,8 @@ class EnergyDashboard {
       },
       plugins: [this.referenceLinePlugin],
     };
+
+    this.alignDatasets(config.data.datasets);
 
     if (this.chart) {
       this.chart.destroy();
@@ -1982,24 +1989,23 @@ class EnergyDashboard {
   }
 
   // Balkendiagramm für Zählerverbrauch, optional mit Außentemperatur-Linie
+  // Tooltip-Modus 'index' nimmt aus jeder Reihe den Eintrag an derselben Array-Position.
+  // Alle Reihen eines Diagramms deshalb auf gemeinsame Zeitpunkte bringen (fehlende
+  // Werte = null), sonst zeigt der Tooltip Werte anderer Zeitpunkte, sobald einer Reihe
+  // Einträge fehlen (andere Raster, ausgefilterte Nullwerte, Lücken in der Statistik).
+  alignDatasets(datasets) {
+    const xs = [...new Set(datasets.flatMap(ds => ds.data.map(p => p.x)))].sort((a, b) => a - b);
+    for (const ds of datasets) {
+      const byX = new Map(ds.data.map(p => [p.x, p]));
+      ds.data = xs.map(x => byX.get(x) ?? { x, y: null });
+    }
+  }
+
   renderMeterChart({ canvasId, chartKey, label, unit, digits, color, border, bars, temps, start, end, agg }) {
     if (this[chartKey]) this[chartKey].destroy();
     const canvas = document.getElementById(canvasId);
     if (!canvas) return;
     const timeUnit = { hour: 'hour', day: 'day', month: 'month' }[agg] || 'day';
-
-    // Tooltip-Modus 'index' nimmt aus jeder Reihe den Eintrag an derselben Array-Position.
-    // Balken und Temperatur deshalb auf dieselben Zeitpunkte bringen (fehlende Werte = null),
-    // sonst zeigt der Tooltip Werte anderer Zeiträume, sobald einer Reihe Buckets fehlen.
-    if (temps) {
-      const xs = [...new Set([...bars, ...temps].map(p => p.x))].sort((a, b) => a - b);
-      const align = (points) => {
-        const byX = new Map(points.map(p => [p.x, p.y]));
-        return xs.map(x => ({ x, y: byX.has(x) ? byX.get(x) : null }));
-      };
-      bars = align(bars);
-      temps = align(temps);
-    }
 
     const datasets = [{
       type: 'bar',
@@ -2050,6 +2056,7 @@ class EnergyDashboard {
         grid: { drawOnChartArea: false },
       };
     }
+    this.alignDatasets(datasets);
 
     this[chartKey] = new Chart(canvas, {
       type: 'bar',
@@ -2339,22 +2346,21 @@ class EnergyDashboard {
     const minRate = Math.min(...validRates);
     const maxRate = Math.max(...validRates);
 
-    const rateData = dc.data
-      .filter(d => d.rate !== null)
-      .map(d => ({ x: d.x, y: d.rate * 100 }));
+    // Preis auf denselben Zeitpunkten wie der Verbrauch (ohne Preis = null, Lücke in der
+    // Linie): der Tooltip-Modus 'index' nimmt aus beiden Reihen dieselbe Array-Position
+    const rateData = dc.data.map(d => ({ x: d.x, y: d.rate !== null ? d.rate * 100 : null }));
 
     // Per-point colors for rate line segments
     const ratePointColors = dc.data
-      .filter(d => d.rate !== null)
-      .map(d => this._rateToColor(d.rate, minRate, maxRate));
+      .map(d => d.rate !== null ? this._rateToColor(d.rate, minRate, maxRate) : undefined);
     const rateFillColors = dc.data
-      .filter(d => d.rate !== null)
-      .map(d => this._rateToColor(d.rate, minRate, maxRate, 0.15));
+      .map(d => d.rate !== null ? this._rateToColor(d.rate, minRate, maxRate, 0.15) : undefined);
 
     const { start, end } = this.getTimeBounds(this.currentPeriod);
     const startMs = start.getTime();
     // Extend x-axis to end of day if future rate data exists
-    const lastRateTs = rateData.length > 0 ? rateData[rateData.length - 1].x : 0;
+    const withRate = rateData.filter(d => d.y !== null);
+    const lastRateTs = withRate.length > 0 ? withRate[withRate.length - 1].x : 0;
     const endOfDay = new Date(start);
     endOfDay.setDate(endOfDay.getDate() + 1);
     endOfDay.setHours(0, 0, 0, 0);
@@ -2447,6 +2453,7 @@ class EnergyDashboard {
             bodyColor: '#8b92a7',
             borderColor: '#2a3342',
             borderWidth: 1,
+            filter: (item) => item.parsed.y != null,
             callbacks: {
               title: (items) => {
                 if (!items.length) return '';
