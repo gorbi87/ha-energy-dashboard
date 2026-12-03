@@ -1988,6 +1988,19 @@ class EnergyDashboard {
     if (!canvas) return;
     const timeUnit = { hour: 'hour', day: 'day', month: 'month' }[agg] || 'day';
 
+    // Tooltip-Modus 'index' nimmt aus jeder Reihe den Eintrag an derselben Array-Position.
+    // Balken und Temperatur deshalb auf dieselben Zeitpunkte bringen (fehlende Werte = null),
+    // sonst zeigt der Tooltip Werte anderer Zeiträume, sobald einer Reihe Buckets fehlen.
+    if (temps) {
+      const xs = [...new Set([...bars, ...temps].map(p => p.x))].sort((a, b) => a - b);
+      const align = (points) => {
+        const byX = new Map(points.map(p => [p.x, p.y]));
+        return xs.map(x => ({ x, y: byX.has(x) ? byX.get(x) : null }));
+      };
+      bars = align(bars);
+      temps = align(temps);
+    }
+
     const datasets = [{
       type: 'bar',
       label: `${label} (${unit})`,
@@ -2028,6 +2041,7 @@ class EnergyDashboard {
         borderWidth: 2,
         pointRadius: 0,
         tension: 0.3,
+        spanGaps: true,
         order: 1,
       });
       scales.yTemp = {
@@ -2050,6 +2064,7 @@ class EnergyDashboard {
             backgroundColor: 'rgba(13, 17, 23, 0.95)',
             titleColor: '#e6edf3', bodyColor: '#b1bac4',
             borderColor: '#30363d', borderWidth: 1, padding: 12, cornerRadius: 8,
+            filter: (item) => item.parsed.y != null,
             callbacks: {
               label: (ctx) => ctx.dataset.yAxisID === 'yTemp'
                 ? `${ctx.dataset.label}: ${(ctx.parsed.y ?? 0).toFixed(1)} °C`
