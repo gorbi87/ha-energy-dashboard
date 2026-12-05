@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.6.2] - 2026-12-05
 
 ### Changed
 - Wärmepumpen-Leistung kommt jetzt aus `sensor.daikin_elektrische_leistung` statt
