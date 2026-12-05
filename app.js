@@ -28,7 +28,7 @@ class EnergyDashboard {
 
   // ── Wärmepumpe Entitäten ────────────────────────────────────
   _wpEntities = {
-    power:            'sensor.daikin_heizung_leistung',
+    power:            'sensor.daikin_elektrische_leistung',
     electricTotal:    'sensor.warmepumpe_elektrische_energie_gesamt',
     electricDaily:    'sensor.warmepumpe_elektrische_energie_taglich',
     electricMonthly:  'sensor.warmepumpe_elektrische_energie_monatlich',

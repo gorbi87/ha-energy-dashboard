@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Wärmepumpen-Leistung kommt jetzt aus `sensor.daikin_elektrische_leistung` statt
+  `sensor.daikin_heizung_leistung`. Hintergrund: Umstieg der Daikin-Anbindung auf die Integration
+  „Daikin Heat Pump Control“; der neue Template-Helfer hat die Historie des alten Sensors übernommen.
+
 ## [1.6.1] - 2026-10-18
 
 ### Fixed
